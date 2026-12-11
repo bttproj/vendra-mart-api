@@ -37,6 +37,8 @@ async function present(subs: SubOrderDoc[]) {
     id: String(s._id),
     ref: s.ref,
     status: s.status,
+    // PICKUP: the customer collects it from the store, so the vendor marks it collected instead of a rider delivering it.
+    fulfilment: s.fulfilment ?? "DELIVERY",
     paidAt: s.paidAt ?? null,
     deliveredAt: s.deliveredAt ?? null,
     customerFirstName: firstName(cMap.get(String(s.customerId))),
@@ -87,6 +89,22 @@ vendorOrdersRouter.post(
     const sub = await SubOrder.findOne({ _id: req.validated.params.id, vendorId: vendor._id, status: { $in: ALL_VISIBLE } });
     if (!sub) throw AppError.notFound("Order not found");
     const updated = await transitionSubOrder(sub._id, "READY_FOR_PICKUP", { role: "VENDOR", userId: req.user!._id });
+    ok(res, (await present([updated]))[0]);
+  }),
+);
+
+// Pickup orders only: the customer came to the store and took the goods. This is the pickup equivalent of a rider's delivered step
+// and starts the earnings hold the same way. The state machine refuses it on a delivery order.
+vendorOrdersRouter.post(
+  "/:id/collected",
+  validate({ params: z.object({ id: objectId }) }),
+  asyncHandler(async (req, res) => {
+    const vendor = await getVendorForUser(req);
+    if (vendor.status === "SUSPENDED") throw AppError.forbidden("Your store is suspended. Contact support.");
+    const sub = await SubOrder.findOne({ _id: req.validated.params.id, vendorId: vendor._id, status: { $in: ALL_VISIBLE } });
+    if (!sub) throw AppError.notFound("Order not found");
+    if (sub.fulfilment !== "PICKUP") throw AppError.conflict("This order is delivered by a rider, so only the rider can mark it delivered.");
+    const updated = await transitionSubOrder(sub._id, "DELIVERED", { role: "VENDOR", userId: req.user!._id }, { note: "Collected by the customer" });
     ok(res, (await present([updated]))[0]);
   }),
 );

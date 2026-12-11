@@ -1,10 +1,14 @@
 import { Schema, model, type InferSchemaType, type HydratedDocument } from "mongoose";
-import { ORDER_STATUSES } from "../domain/orderStateMachine.js";
+import { FULFILMENTS, ORDER_STATUSES } from "../domain/orderStateMachine.js";
 
 const isInt = { validator: Number.isInteger, message: "{PATH} must be a whole number" };
 // Optional amounts (such as "no minimum delivery fee") are null, which must stay valid.
 const isIntOrNull = { validator: (v: unknown) => v === null || v === undefined || Number.isInteger(v), message: "{PATH} must be a whole number or empty" };
 const kobo = { type: Number, required: true, min: 0, validate: isInt };
+// The drop-off is only needed when a handler delivers it.
+function isDelivery(this: { fulfilment?: string }) {
+  return this.fulfilment !== "PICKUP";
+}
 
 // One vendor's part of an order: its own items, its own delivery leg and fee, its own status.
 const subOrderSchema = new Schema(
@@ -16,6 +20,8 @@ const subOrderSchema = new Schema(
     customerId: { type: Schema.Types.ObjectId, ref: "User", required: true, index: true },
     handlerId: { type: Schema.Types.ObjectId, ref: "User", index: true },
     status: { type: String, enum: ORDER_STATUSES, default: "PENDING_PAYMENT", index: true },
+    // PICKUP: the customer collects it from the store. No handler, delivery fee of 0, and the vendor marks it collected.
+    fulfilment: { type: String, enum: FULFILMENTS, default: "DELIVERY", index: true },
 
     // Item names and prices are copied at purchase time; the product can change or vanish later.
     items: [
@@ -39,7 +45,7 @@ const subOrderSchema = new Schema(
 
     delivery: {
       pickup: { line: { type: String, required: true }, lat: { type: Number, required: true }, lng: { type: Number, required: true } },
-      dropoff: { line: { type: String, required: true }, landmark: String, lat: { type: Number, required: true }, lng: { type: Number, required: true } },
+      dropoff: { line: { type: String, required: isDelivery }, landmark: String, lat: { type: Number, required: isDelivery }, lng: { type: Number, required: isDelivery } },
       distanceMeters: kobo, // road distance as billed (snapped to 0.1 km)
       pricePerKmKobo: kobo,
       minFeeKobo: { type: Number, min: 0, validate: isIntOrNull, default: null },

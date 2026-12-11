@@ -10,6 +10,7 @@ import { bannersRouter } from "./modules/banners/banners.routes.js";
 import { referenceRouter } from "./modules/cities/cities.routes.js";
 import { vendorRulesRouter } from "./modules/admin/adminSettings.routes.js";
 import { catalogRouter } from "./modules/products/catalog.routes.js";
+import { sitemapRouter } from "./modules/products/sitemap.routes.js";
 import { cartRouter, checkoutRouter } from "./modules/checkout/checkout.routes.js";
 import { LOCAL_UPLOAD_ROOT, LOCAL_URL_PREFIX } from "./services/storage/LocalDiskStorage.js";
 import { isProd } from "./config/env.js";
@@ -70,6 +71,7 @@ export function createApp() {
   api.use(vendorRulesRouter);
   api.use(bannersRouter);
   api.use(catalogRouter);
+  api.use(sitemapRouter);
   api.use("/cart", cartRouter);
   api.use("/checkout", checkoutRouter);
   api.use("/orders", ordersRouter);

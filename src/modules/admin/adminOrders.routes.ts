@@ -29,6 +29,7 @@ const presentRow = (o: OrderDoc) => ({
   orderNumber: o.orderNumber,
   status: o.status,
   customerName: o.customer?.name ?? "Customer",
+  fulfilment: o.fulfilment ?? "DELIVERY",
   cityName: o.deliveryAddress?.cityName ?? null,
   itemsSubtotalKobo: o.itemsSubtotalKobo,
   deliveryTotalKobo: o.deliveryTotalKobo,
@@ -78,7 +79,9 @@ adminOrdersRouter.get(
     ok(res, {
       ...presentRow(order),
       customer: { name: order.customer?.name ?? "Customer", email: order.customer?.email ?? null, phone: order.customer?.phone ?? null },
-      deliveryAddress: { line: order.deliveryAddress!.line, landmark: order.deliveryAddress!.landmark ?? null },
+      fulfilment: order.fulfilment ?? "DELIVERY",
+      // Null for a pickup order: the customer collects from the store.
+      deliveryAddress: order.deliveryAddress?.line ? { line: order.deliveryAddress.line, landmark: order.deliveryAddress.landmark ?? null } : null,
       payment: { reference: order.payment!.reference, channel: order.payment!.channel ?? null, amountKobo: order.payment!.amountKobo },
       pricing: order.pricing,
       attention: { resolvedAt: order.attentionResolvedAt ?? null, note: order.attentionNote ?? null },
@@ -86,6 +89,7 @@ adminOrdersRouter.get(
         id: String(s._id),
         ref: s.ref,
         status: s.status,
+        fulfilment: s.fulfilment ?? "DELIVERY",
         vendorName: vendorName.get(String(s.vendorId)) ?? "Vendor",
         handlerName: s.handlerId ? (handlerName.get(String(s.handlerId)) ?? "Handler") : null,
         items: s.items.map((i) => ({ name: i.name, qty: i.qty, lineTotalKobo: i.lineTotalKobo })),

@@ -24,6 +24,7 @@ ordersRouter.use(requireRole("CUSTOMER"));
 
 const presentOrderBase = (o: OrderDoc) => ({
   id: String(o._id),
+  fulfilment: o.fulfilment ?? "DELIVERY",
   orderNumber: o.orderNumber,
   status: o.status,
   totalKobo: o.totalKobo,
@@ -114,11 +115,17 @@ ordersRouter.get(
 
     ok(res, {
       ...presentOrderBase(order),
-      address: { label: order.deliveryAddress!.label ?? null, line: order.deliveryAddress!.line, landmark: order.deliveryAddress!.landmark ?? null, cityName: order.deliveryAddress!.cityName ?? null },
+      // Null on a pickup order: the customer collects it from each store (see pickupAddress on every delivery).
+      address: order.deliveryAddress?.line
+        ? { label: order.deliveryAddress.label ?? null, line: order.deliveryAddress.line, landmark: order.deliveryAddress.landmark ?? null, cityName: order.deliveryAddress.cityName ?? null }
+        : null,
       subOrders: subs.map((s) => ({
         id: String(s._id),
         ref: s.ref,
         status: s.status,
+        fulfilment: s.fulfilment ?? "DELIVERY",
+        // Where to collect it. Only shown once the order is paid; a store's address is not public.
+        pickupAddress: s.fulfilment === "PICKUP" && !["PENDING_PAYMENT", "CANCELLED"].includes(s.status) ? s.delivery!.pickup!.line : null,
         vendor: { businessName: vendorById.get(String(s.vendorId))?.businessName ?? "Store", slug: vendorById.get(String(s.vendorId))?.slug ?? null },
         items: s.items.map((i) => {
           const review = reviewOf.get(String(i.productId));

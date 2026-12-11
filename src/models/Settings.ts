@@ -19,6 +19,8 @@ const settingsSchema = new Schema(
     requireNin: { type: Boolean, default: true },
     // Whether paid deliveries are given to a delivery handler automatically. Off: the admin picks the handler for each one.
     autoAssignHandlers: { type: Boolean, default: false },
+    // Whether customers may choose to collect their order from the store (no delivery fee) instead of having it delivered. Off: delivery only.
+    pickupEnabled: { type: Boolean, default: false },
     updatedBy: { type: Schema.Types.ObjectId, ref: "User" },
   },
   { timestamps: true },
@@ -44,6 +46,12 @@ export async function getRequireNin(): Promise<boolean> {
 export async function getAutoAssign(): Promise<boolean> {
   const doc = await Settings.findOne({ key: "singleton" });
   return doc?.autoAssignHandlers ?? false;
+}
+
+/** Can customers choose to collect their order from the store right now? Off unless the super admin has switched it on. */
+export async function getPickupEnabled(): Promise<boolean> {
+  const doc = await Settings.findOne({ key: "singleton" });
+  return doc?.pickupEnabled ?? false;
 }
 
 /** Reads the pricing, creating the defaults (N200 per km, no minimum, 10%) on first use. Safe under concurrency. */

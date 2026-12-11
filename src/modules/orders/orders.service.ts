@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { calculateLineEarnings } from "../../domain/commission.js";
+import type { Fulfilment } from "../../domain/orderStateMachine.js";
 import { sumKobo } from "../../domain/money.js";
 import { primaryClientOrigin } from "../../config/env.js";
 import { nextSeq } from "../../models/Counter.js";
@@ -66,8 +67,8 @@ export interface CreatedOrder {
  * admin or vendor changes cannot alter it. Nothing is trusted from the browser except which items,
  * how many, and which saved address.
  */
-export async function createOrder(user: UserDoc, items: RequestedItem[], addressId: string): Promise<CreatedOrder> {
-  const quote = await buildQuote(user._id, items, addressId);
+export async function createOrder(user: UserDoc, items: RequestedItem[], addressId: string | undefined, fulfilment: Fulfilment = "DELIVERY"): Promise<CreatedOrder> {
+  const quote = await buildQuote(user._id, items, addressId, fulfilment);
   const bps = quote.pricing.commissionBps;
 
   const reserved = await reserveStock(quote.legs.flatMap((l) => l.items.map((i) => ({ productId: i.productId, qty: i.qty, name: i.name }))));
@@ -81,15 +82,21 @@ export async function createOrder(user: UserDoc, items: RequestedItem[], address
       orderNumber,
       customerId: user._id,
       customer: { name: user.name, email: user.email, phone: user.phone },
-      deliveryAddress: {
-        label: quote.address.label,
-        line: quote.address.line,
-        landmark: quote.address.landmark ?? undefined,
-        lat: quote.address.lat,
-        lng: quote.address.lng,
-        cityId: quote.address.city.id,
-        cityName: quote.address.city.name,
-      },
+      fulfilment,
+      // A pickup order has no delivery address: the customer collects it from each store.
+      ...(quote.address
+        ? {
+            deliveryAddress: {
+              label: quote.address.label,
+              line: quote.address.line,
+              landmark: quote.address.landmark ?? undefined,
+              lat: quote.address.lat,
+              lng: quote.address.lng,
+              cityId: quote.address.city.id,
+              cityName: quote.address.city.name,
+            },
+          }
+        : {}),
       itemsSubtotalKobo: quote.itemsSubtotalKobo,
       deliveryTotalKobo: quote.deliveryTotalKobo,
       totalKobo: quote.totalKobo,
@@ -109,6 +116,7 @@ export async function createOrder(user: UserDoc, items: RequestedItem[], address
           vendorId: leg.vendor.id,
           customerId: user._id,
           status: "PENDING_PAYMENT" as const,
+          fulfilment,
           items: lines.map(({ i, lineTotalKobo, commissionKobo, vendorEarningKobo }) => ({
             productId: i.productId,
             name: i.name,
@@ -125,7 +133,7 @@ export async function createOrder(user: UserDoc, items: RequestedItem[], address
           vendorEarningKobo: sumKobo(lines.map((l) => l.vendorEarningKobo)),
           delivery: {
             pickup: leg.pickup,
-            dropoff: { line: quote.address.line, landmark: quote.address.landmark ?? undefined, lat: quote.address.lat, lng: quote.address.lng },
+            ...(quote.address ? { dropoff: { line: quote.address.line, landmark: quote.address.landmark ?? undefined, lat: quote.address.lat, lng: quote.address.lng } } : {}),
             distanceMeters: leg.delivery.distanceMeters,
             pricePerKmKobo: leg.delivery.pricePerKmKobo,
             minFeeKobo: leg.delivery.minFeeKobo,

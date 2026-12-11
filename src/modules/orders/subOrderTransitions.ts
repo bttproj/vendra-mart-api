@@ -48,7 +48,7 @@ export async function transitionSubOrder(subOrderId: unknown, to: OrderStatus, a
   const from = sub.status;
 
   try {
-    assertTransition(from, to, actor.role);
+    assertTransition(from, to, actor.role, sub.fulfilment ?? "DELIVERY");
   } catch (err) {
     if (err instanceof TransitionError) throw AppError.conflict(`This order is ${labelOf(from)}, so it cannot be marked ${labelOf(to)}.`);
     throw err;

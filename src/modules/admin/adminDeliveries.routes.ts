@@ -7,7 +7,7 @@ import { asyncHandler } from "../../utils/asyncHandler.js";
 import { AppError } from "../../utils/AppError.js";
 import { ok } from "../../utils/respond.js";
 import { escapeRegex, objectId, pagination } from "../../utils/zodCommon.js";
-import { getAutoAssign, getPricing, Settings } from "../../models/Settings.js";
+import { getAutoAssign, getPickupEnabled, getPricing, Settings } from "../../models/Settings.js";
 import { SubOrder, type SubOrderDoc } from "../../models/SubOrder.js";
 import { User } from "../../models/User.js";
 import { Vendor } from "../../models/Vendor.js";
@@ -49,7 +49,9 @@ async function present(subs: SubOrderDoc[]) {
     customerName: c.get(String(s.customerId)) ?? "Customer",
     handler: s.handlerId ? { id: String(s.handlerId), name: h.get(String(s.handlerId)) ?? "Handler" } : null,
     pickupLine: s.delivery!.pickup!.line,
-    dropoffLine: s.delivery!.dropoff!.line,
+    fulfilment: s.fulfilment ?? "DELIVERY",
+    // A pickup order has no drop-off: the customer collects it at the vendor's pickup address.
+    dropoffLine: s.fulfilment === "PICKUP" ? "Customer collects from the store" : (s.delivery!.dropoff?.line ?? ""),
     distanceKm: (Math.round(s.delivery!.distanceMeters / 100) / 10).toFixed(1),
     feeKobo: s.delivery!.feeKobo,
     itemsTotalKobo: s.itemsTotalKobo,
@@ -67,7 +69,10 @@ adminDeliveriesRouter.get(
     const { group, page, limit, q } = req.validated.query as { group: string; page: number; limit: number; q?: string };
     const rule = GROUPS[group]!;
     const base: Record<string, unknown> = { status: { $in: rule.status ?? FROM_PAID } };
-    if (rule.unassigned) base.handlerId = { $exists: false };
+    if (rule.unassigned) {
+      base.handlerId = { $exists: false };
+      base.fulfilment = { $ne: "PICKUP" }; // collected by the customer: no handler needed
+    }
     const filter = q ? { ...base, $or: [{ ref: new RegExp(escapeRegex(q), "i") }, { orderNumber: new RegExp(escapeRegex(q), "i") }] } : base;
 
     const [subs, total, counts] = await Promise.all([
@@ -80,12 +85,15 @@ adminDeliveriesRouter.get(
       Promise.all(
         Object.entries(GROUPS).map(async ([g, r]) => {
           const f: Record<string, unknown> = { status: { $in: r.status ?? FROM_PAID } };
-          if (r.unassigned) f.handlerId = { $exists: false };
+          if (r.unassigned) {
+            f.handlerId = { $exists: false };
+            f.fulfilment = { $ne: "PICKUP" };
+          }
           return [g, await SubOrder.countDocuments(f)] as const;
         }),
       ),
     ]);
-    ok(res, { counts: Object.fromEntries(counts), autoAssign: await getAutoAssign(), deliveries: await present(subs) }, { page, limit, total });
+    ok(res, { counts: Object.fromEntries(counts), autoAssign: await getAutoAssign(), pickupEnabled: await getPickupEnabled(), deliveries: await present(subs) }, { page, limit, total });
   }),
 );
 
@@ -114,10 +122,25 @@ adminDeliveriesRouter.put(
   }),
 );
 
+// Whether customers may choose to collect their order from the store. Super admin only, like automatic assignment.
+// Switching it off does not touch orders already placed for pickup: they can still be collected.
+adminDeliveriesRouter.put(
+  "/deliveries/pickup",
+  requireSuperAdmin,
+  validate({ body: z.object({ pickupEnabled: z.boolean() }).strict() }),
+  asyncHandler(async (req, res) => {
+    const { pickupEnabled } = req.validated.body;
+    await getPricing(); // make sure the settings document exists
+    await Settings.updateOne({ key: "singleton" }, { $set: { pickupEnabled, updatedBy: req.user!._id } });
+    ok(res, { pickupEnabled });
+  }),
+);
+
 adminDeliveriesRouter.post(
   "/sub-orders/:id/assign",
   validate({ params: z.object({ id: objectId }), body: z.object({ handlerId: objectId }).strict() }),
   asyncHandler(async (req, res) => {
+    if (await SubOrder.exists({ _id: req.validated.params.id, fulfilment: "PICKUP" })) throw AppError.conflict("The customer is collecting this order from the store, so it needs no handler.");
     const handler = await User.findOne({ _id: req.validated.body.handlerId, role: "HANDLER" });
     if (!handler) throw AppError.validation("Pick a delivery handler", [{ path: "handlerId", message: "Pick a delivery handler" }]);
     if (!handler.isActive) throw AppError.validation("That handler's account is deactivated", [{ path: "handlerId", message: "That handler is deactivated" }]);

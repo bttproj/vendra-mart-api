@@ -32,7 +32,7 @@ async function assignBest(subOrderId: Types.ObjectId | string): Promise<SubOrder
   const loads = await handlerLoads();
   const chosen = chooseHandler(loads.map((l) => ({ id: String(l.handler._id), open: l.open, total: l.total })));
   if (!chosen) return null;
-  const sub = await SubOrder.findOneAndUpdate({ _id: subOrderId, status: { $in: ASSIGNABLE }, handlerId: { $exists: false } }, { handlerId: chosen }, { returnDocument: "after" });
+  const sub = await SubOrder.findOneAndUpdate({ _id: subOrderId, status: { $in: ASSIGNABLE }, handlerId: { $exists: false }, fulfilment: { $ne: "PICKUP" } }, { handlerId: chosen }, { returnDocument: "after" });
   if (!sub) return null;
   await notifySubOrderEvent(sub, "ASSIGNED", {});
   return sub;
@@ -51,7 +51,7 @@ export async function autoAssign(subOrderId: Types.ObjectId | string): Promise<S
  */
 export async function autoAssignWaiting(limit = 200): Promise<number> {
   if (!(await getAutoAssign())) return 0;
-  const waiting = await SubOrder.find({ status: { $in: ["PAID", "READY_FOR_PICKUP"] }, handlerId: { $exists: false } })
+  const waiting = await SubOrder.find({ status: { $in: ["PAID", "READY_FOR_PICKUP"] }, handlerId: { $exists: false }, fulfilment: { $ne: "PICKUP" } })
     .sort({ paidAt: 1, createdAt: 1 })
     .limit(limit)
     .select("_id");

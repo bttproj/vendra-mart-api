@@ -44,7 +44,10 @@ export function notifyOrderPaid(order: OrderDoc, paidSubs: SubOrderDoc[]) {
       await send([customer], {
         kind: "ORDER_PAID",
         title: "Payment received",
-        body: `Order ${order.orderNumber} is confirmed. You paid ${formatNaira(order.totalKobo)} (items ${formatNaira(order.itemsSubtotalKobo)}, delivery ${formatNaira(order.deliveryTotalKobo)}). ${paidSubs.length === 1 ? "The vendor is" : `${paidSubs.length} vendors are`} getting your items ready.`,
+        body:
+          order.fulfilment === "PICKUP"
+            ? `Order ${order.orderNumber} is confirmed. You paid ${formatNaira(order.totalKobo)} (items only, no delivery fee because you are collecting). ${paidSubs.length === 1 ? "The vendor is" : `${paidSubs.length} vendors are`} getting your items ready. We will tell you when each is ready to collect.`
+            : `Order ${order.orderNumber} is confirmed. You paid ${formatNaira(order.totalKobo)} (items ${formatNaira(order.itemsSubtotalKobo)}, delivery ${formatNaira(order.deliveryTotalKobo)}). ${paidSubs.length === 1 ? "The vendor is" : `${paidSubs.length} vendors are`} getting your items ready.`,
         link: orderPage(order._id),
       });
     }
@@ -56,18 +59,25 @@ export function notifyOrderPaid(order: OrderDoc, paidSubs: SubOrderDoc[]) {
         await send([vendorUser], {
           kind: "NEW_ORDER",
           title: `New order ${sub.ref}`,
-          body: `${units} ${units === 1 ? "item" : "items"} worth ${formatNaira(sub.itemsTotalKobo)} to prepare. Mark it ready for pickup when it is packed.`,
+          body:
+            sub.fulfilment === "PICKUP"
+              ? `${units} ${units === 1 ? "item" : "items"} worth ${formatNaira(sub.itemsTotalKobo)} to prepare. The customer will collect it from your store. Mark it ready when it is packed, then mark it collected when you hand it over.`
+              : `${units} ${units === 1 ? "item" : "items"} worth ${formatNaira(sub.itemsTotalKobo)} to prepare. Mark it ready for pickup when it is packed.`,
           link: "/vendor/orders",
         });
       }
     }
     const storeNames = paidSubs.map((s) => names.get(String(s.vendorId))?.businessName).filter(Boolean).join(", ");
+    const needHandler = paidSubs.filter((s) => s.fulfilment !== "PICKUP").length;
     await notifyTeam(
       ["orders", "deliveries"],
       {
         kind: "ORDER_NEEDS_HANDLER",
         title: `New sale: order ${order.orderNumber} paid`,
-        body: `${order.customer?.name ?? "A customer"} paid ${formatNaira(order.totalKobo)} to ${storeNames || "the vendors"}. ${paidSubs.length} ${paidSubs.length === 1 ? "delivery needs" : "deliveries need"} a handler.`,
+        body:
+          needHandler === 0
+            ? `${order.customer?.name ?? "A customer"} paid ${formatNaira(order.totalKobo)} to ${storeNames || "the vendors"}. The customer will collect it from the store, so no handler is needed.`
+            : `${order.customer?.name ?? "A customer"} paid ${formatNaira(order.totalKobo)} to ${storeNames || "the vendors"}. ${needHandler} ${needHandler === 1 ? "delivery needs" : "deliveries need"} a handler.`,
         link: "/admin/deliveries",
       },
       { vendorDesk: true },
@@ -85,6 +95,11 @@ export function notifySubOrderEvent(sub: SubOrderDoc, event: SubOrderEvent, opts
 
     switch (event) {
       case "READY_FOR_PICKUP":
+        if (sub.fulfilment === "PICKUP") {
+          // Nothing for a rider or the admin to do: the customer comes to the store.
+          await send(notSelf(customer), { kind: "READY_FOR_PICKUP", title: "Your order is ready to collect", body: `${from} has packed ${sub.ref}. Collect it from ${sub.delivery!.pickup!.line}.`, link: orderLink });
+          break;
+        }
         await send(notSelf(customer), { kind: "READY_FOR_PICKUP", title: "Your items are ready", body: `${from} has packed ${sub.ref} and it is waiting for a rider.`, link: orderLink });
         if (handler) {
           await send(notSelf(handler), { kind: "READY_FOR_PICKUP", title: `${sub.ref} is ready to collect`, body: `Pick up from ${from}: ${sub.delivery!.pickup!.line}.`, link: deliveryPage(sub._id) });
@@ -109,8 +124,13 @@ export function notifySubOrderEvent(sub: SubOrderDoc, event: SubOrderEvent, opts
         break;
 
       case "DELIVERED":
-        await send(notSelf(customer), { kind: "DELIVERED", title: "Delivered", body: `${sub.ref} from ${from} has been delivered. Enjoy! Rate your items on the order page to help other shoppers.`, link: orderLink });
-        await send(notSelf(vendorUser), { kind: "DELIVERED", title: `${sub.ref} delivered`, body: "Your earnings for this order unlock 4 working days after delivery.", link: "/vendor/earnings" });
+        await send(notSelf(customer), {
+          kind: "DELIVERED",
+          title: sub.fulfilment === "PICKUP" ? "Collected" : "Delivered",
+          body: `${sub.ref} from ${from} has been ${sub.fulfilment === "PICKUP" ? "collected" : "delivered"}. Enjoy! Rate your items on the order page to help other shoppers.`,
+          link: orderLink,
+        });
+        await send(notSelf(vendorUser), { kind: "DELIVERED", title: `${sub.ref} ${sub.fulfilment === "PICKUP" ? "collected" : "delivered"}`, body: "Your earnings for this order unlock 4 working days after delivery.", link: "/vendor/earnings" });
         break;
 
       case "FAILED_DELIVERY":
@@ -135,7 +155,7 @@ export function notifySubOrderEvent(sub: SubOrderDoc, event: SubOrderEvent, opts
       READY_FOR_PICKUP: "is packed and ready for pickup",
       ASSIGNED: "was given to a delivery handler",
       PICKED_UP: "was picked up and is out for delivery",
-      DELIVERED: "was delivered",
+      DELIVERED: sub.fulfilment === "PICKUP" ? "was collected by the customer" : "was delivered",
       COMPLETED: "is complete and the vendor earnings are available",
     };
     if (step[event]) {
